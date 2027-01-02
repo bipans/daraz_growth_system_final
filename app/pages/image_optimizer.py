@@ -14,7 +14,10 @@ st.markdown("## 📸 Daraz AI Image-to-Title Optimizer (Groq Vision)")
 st.caption("Upload a product photo to extract visual attributes and generate high-converting Daraz SEO titles using your free Groq API key.")
 
 # Initialize Groq Client using existing Secret or Env Var
-GROQ_KEY = st.secrets.get("GROQ_API_KEY") or os.getenv("GROQ_API_KEY")
+try:
+    GROQ_KEY = st.secrets.get("GROQ_API_KEY") or os.getenv("GROQ_API_KEY")
+except Exception:
+    GROQ_KEY = os.getenv("GROQ_API_KEY")
 if not GROQ_KEY:
     st.info("💡 Add `GROQ_API_KEY` to your Streamlit Secrets or paste it below:")
     user_key = st.text_input("Enter Groq API Key:", type="password")
