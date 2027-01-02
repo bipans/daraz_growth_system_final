@@ -1,6 +1,7 @@
 import os
 import sys
 from pathlib import Path
+from app.analytics.listing_generator import generate_full_daraz_listing
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -66,6 +67,8 @@ page = st.sidebar.radio(
         "📦 Restock Forecaster",
         "📣 Ads & ROAS Tracker",
         "💰 COGS & Unit Economics",
+        "✍️ AI Title Rewriter",
+        "🆕 Full Listing Generator",
         "📤 Upload Daraz Reports",
     ],
 )
@@ -159,6 +162,123 @@ elif page == "🔍 SEO & Catalog Auditor":
         if not dup_df.empty:
             st.subheader("⚠️ Duplicate-Title SKUs (Search Ranking Cannibalization)")
             st.dataframe(dup_df, use_container_width=True, hide_index=True)
+            elif page == "🆕 Full Listing Generator":
+    st.title("🆕 Daraz Full Product Listing Generator (Groq)")
+    st.write("Enter a rough product name and specs to generate every section required in Daraz Seller Center.")
+
+    c1, c2 = st.columns([2, 1])
+    groq_key = c1.text_input(
+        "Groq API Key (gsk_...)",
+        value=get_secret_or_env("GROQ_API_KEY"),
+        type="password",
+    )
+    model_choice = c2.selectbox(
+        "Free Groq Model",
+        ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+        key="listing_gen_model",
+    )
+
+    with st.form("full_listing_form"):
+        product_idea = st.text_input(
+            "Product Name / Rough Idea *",
+            placeholder="e.g., Stainless steel telescopic shower curtain rod 110-200cm no drill",
+        )
+        col_a, col_b, col_c = st.columns(3)
+        brand_input = col_a.text_input("Brand (optional)", placeholder="Leave blank for No Brand")
+        sku_input = col_b.text_input("Seller SKU (optional)", placeholder="e.g., SSROD-200")
+        price_input = col_c.number_input("Price (NPR, optional)", min_value=0.0, value=0.0, step=50.0)
+        key_specs = st.text_area(
+            "Known Specs, Materials, Colors, Box Contents (optional)",
+            placeholder="e.g., 304 stainless steel, silver, adjustable 110-200cm, rubber end caps, supports 15kg",
+            height=90,
+        )
+        submitted = st.form_submit_button("🚀 Generate Full Daraz Listing", type="primary")
+
+    if submitted:
+        if not groq_key:
+            st.error("Please enter your free Groq API key above.")
+        elif not product_idea.strip():
+            st.error("Please enter a Product Name or Rough Idea.")
+        else:
+            with st.spinner(f"Generating complete listing using {model_choice}..."):
+                try:
+                    data = generate_full_daraz_listing(
+                        product_idea=product_idea.strip(),
+                        api_key=groq_key,
+                        brand=brand_input,
+                        sku=sku_input,
+                        price_npr=price_input,
+                        key_specs=key_specs.strip(),
+                        model=model_choice,
+                    )
+                    st.session_state["last_generated_listing"] = data
+                    st.success("Complete Daraz listing generated!")
+                except Exception as e:
+                    st.error(f"Groq API error: {e}")
+
+    if "last_generated_listing" in st.session_state:
+        d = st.session_state["last_generated_listing"]
+        st.divider()
+
+        st.subheader("1. Basic Information")
+        st.text_input("Product Title (English)", value=d.get("product_title_en", ""))
+        st.caption(f"Length: {len(d.get('product_title_en', ''))} / 150 characters")
+        st.text_input("Product Title (Nepali)", value=d.get("product_title_np", ""))
+        c_cat, c_sku, c_br = st.columns(3)
+        c_cat.text_input("Suggested Daraz Category", value=d.get("category_path", ""))
+        c_sku.text_input("Seller SKU", value=d.get("seller_sku_suggestion", ""))
+        c_br.text_input("Brand", value=d.get("brand", "No Brand"))
+
+        st.subheader("2. Highlights (Bullet Points)")
+        highlights_text = "\n".join(f"• {h}" for h in d.get("highlights", []))
+        st.text_area("Copy into Highlights", value=highlights_text, height=130)
+
+        st.subheader("3. Product Description")
+        st.text_area("Copy into Description", value=d.get("product_description", ""), height=220)
+
+        st.subheader("4. What's in the Box & Attributes")
+        st.text_input("What's in the Box", value=d.get("whats_in_the_box", ""))
+        attrs = d.get("attributes", {})
+        if attrs:
+            st.dataframe(
+                pd.DataFrame([{"Attribute": k, "Value": v} for k, v in attrs.items()]),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        st.subheader("5. Shipping, Warranty & SEO Keywords")
+        ship = d.get("shipping_estimate", {})
+        sc1, sc2, sc3, sc4 = st.columns(4)
+        sc1.metric("Weight (kg)", ship.get("package_weight_kg", "-"))
+        sc2.metric("Length (cm)", ship.get("length_cm", "-"))
+        sc3.metric("Width (cm)", ship.get("width_cm", "-"))
+        sc4.metric("Height (cm)", ship.get("height_cm", "-"))
+        st.write(f"**Warranty Type:** {d.get('warranty_type', 'No Warranty')}  |  **Dangerous Goods:** {ship.get('dangerous_goods', 'None')}")
+        st.write("**SEO Keywords:** " + ", ".join(d.get("seo_keywords", [])))
+
+        # Export single-row CSV ready to archive or reference
+        flat_row = {
+            "Title_EN": d.get("product_title_en", ""),
+            "Title_NP": d.get("product_title_np", ""),
+            "Category": d.get("category_path", ""),
+            "Seller_SKU": d.get("seller_sku_suggestion", ""),
+            "Brand": d.get("brand", ""),
+            "Highlights": " | ".join(d.get("highlights", [])),
+            "Description": d.get("product_description", ""),
+            "Whats_in_the_Box": d.get("whats_in_the_box", ""),
+            "Weight_kg": ship.get("package_weight_kg", ""),
+            "Length_cm": ship.get("length_cm", ""),
+            "Width_cm": ship.get("width_cm", ""),
+            "Height_cm": ship.get("height_cm", ""),
+            "Warranty": d.get("warranty_type", ""),
+            "SEO_Keywords": ", ".join(d.get("seo_keywords", [])),
+        }
+        st.download_button(
+            "⬇️ Download Listing Package (CSV)",
+            data=pd.DataFrame([flat_row]).to_csv(index=False).encode("utf-8"),
+            file_name=f"daraz_listing_{flat_row['Seller_SKU'] or 'new'}.csv",
+            mime="text/csv",
+        )
 
 elif page == "✍️ AI Title Rewriter":
     st.title("✍️ Daraz AI Title Rewriter (Free Groq & Gemini)")
