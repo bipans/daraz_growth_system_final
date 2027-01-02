@@ -9,6 +9,10 @@ if str(ROOT_DIR) not in sys.path:
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+from app.analytics.opportunity_finder import (
+    calculate_margin_floor,
+    research_trending_opportunities_with_groq,
+)
 
 from app.analytics.cod_risk import analyze_cod_risk
 from app.analytics.listing_generator import generate_full_daraz_listing
@@ -68,6 +72,8 @@ page = st.sidebar.radio(
         "📦 Restock Forecaster",
         "📣 Ads & ROAS Tracker",
         "💰 COGS & Unit Economics",
+        "🆕 Full Listing Generator",
+        "🔥 Trending & 30%+ Margin Finder",
         "📤 Upload Daraz Reports",
     ],
 )
@@ -406,6 +412,86 @@ elif page == "🆕 Full Listing Generator":
             mime="text/csv",
         )
 
+elif page == "🔥 Trending & 30%+ Margin Finder":
+    st.title("🔥 Trending Products & 30%+ Margin Finder")
+    t1, t2 = st.tabs(["30%+ Margin Floor Calculator (Offline)", "AI Product Opportunity Researcher (Groq)"])
+
+    with t1:
+        st.write("Calculate the minimum Daraz Nepal selling price needed to keep your target net margin.")
+        c1, c2, c3 = st.columns(3)
+        cogs = c1.number_input("Wholesale COGS (NPR)", min_value=10.0, value=350.0, step=10.0)
+        packaging = c2.number_input("Packaging & Dispatch Cost (NPR)", min_value=0.0, value=60.0, step=5.0)
+        target_margin = c3.number_input("Target Net Margin (%)", min_value=5.0, max_value=70.0, value=30.0, step=1.0)
+
+        c4, c5, c6, c7 = st.columns(4)
+        comm_pct = c4.number_input("Daraz Commission (%)", min_value=0.0, max_value=30.0, value=12.0, step=0.5)
+        pay_pct = c5.number_input("Payment Fee (%)", min_value=0.0, max_value=10.0, value=2.5, step=0.5)
+        ret_pct = c6.number_input("Return Reserve (%)", min_value=0.0, max_value=25.0, value=6.0, step=0.5)
+        ad_pct = c7.number_input("Ad Spend Reserve (%)", min_value=0.0, max_value=30.0, value=5.0, step=0.5)
+
+        try:
+            res = calculate_margin_floor(
+                cogs_npr=cogs,
+                packaging_npr=packaging,
+                commission_pct=comm_pct,
+                payment_fee_pct=pay_pct,
+                return_reserve_pct=ret_pct,
+                ad_spend_pct=ad_pct,
+                target_margin_pct=target_margin,
+            )
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Minimum Selling Price", f"NPR {res['recommended_price_npr']:,.0f}")
+            m2.metric("Net Profit / Unit", f"NPR {res['net_profit_per_unit_npr']:,.0f}")
+            m3.metric("Daraz Fees + Reserves", f"NPR {res['daraz_fees_npr'] + res['reserves_and_ads_npr']:,.0f}")
+            m4.metric("Net Margin", f"{res['actual_net_margin_%']:.1f}%")
+        except ValueError as e:
+            st.error(str(e))
+
+    with t2:
+        st.write("Generate 6 lightweight, high-margin Daraz Nepal product opportunities using your free Groq key.")
+        col1, col2 = st.columns([2, 1])
+        groq_key = col1.text_input(
+            "Groq API Key (gsk_...)",
+            value=get_secret_or_env("GROQ_API_KEY"),
+            type="password",
+            key="opp_groq_key",
+        )
+        model_choice = col2.selectbox(
+            "Free Groq Model",
+            ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+            key="opp_groq_model",
+        )
+        niche = st.text_input("Target Niche / Category", value="Home & Kitchen Utility")
+        nc1, nc2 = st.columns(2)
+        max_cogs = nc1.number_input("Max Sourcing Cost / Unit (NPR)", min_value=50.0, value=500.0, step=50.0)
+        min_margin = nc2.number_input("Min Net Margin Target (%)", min_value=15.0, value=30.0, step=1.0)
+
+        if st.button("🔎 Find High-Margin Product Ideas", type="primary"):
+            if not groq_key:
+                st.error("Please paste your free Groq API key above.")
+            else:
+                with st.spinner(f"Researching {niche} opportunities with {model_choice}..."):
+                    try:
+                        ideas = research_trending_opportunities_with_groq(
+                            niche=niche,
+                            api_key=groq_key,
+                            max_cogs_npr=max_cogs,
+                            min_margin_pct=min_margin,
+                            model=model_choice,
+                        )
+                        if ideas:
+                            df_ideas = pd.DataFrame(ideas)
+                            st.dataframe(df_ideas, use_container_width=True, hide_index=True)
+                            st.download_button(
+                                "⬇️ Download Product Ideas (CSV)",
+                                data=df_ideas.to_csv(index=False).encode("utf-8"),
+                                file_name="daraz_high_margin_ideas.csv",
+                                mime="text/csv",
+                            )
+                        else:
+                            st.warning("No ideas returned. Try broadening the niche.")
+                    except Exception as e:
+                        st.error(f"Groq API error: {e}")
 # ---------------------------------------------------------------------------
 # PAGE 6: COD RISK ALERTS
 # ---------------------------------------------------------------------------
